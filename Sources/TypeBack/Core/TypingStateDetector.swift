@@ -39,6 +39,12 @@ actor TypingStateDetector {
         cancelAllTasks()
     }
 
+    /// 取消当前等待/倒计时（例如外部已切回英文时），保持 detector 处于激活状态
+    func reset() {
+        isTyping = false
+        cancelAllTasks()
+    }
+
     // MARK: - 用户输入检测
     func resetTyping() {
         guard isActive else { return }

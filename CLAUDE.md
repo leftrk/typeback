@@ -91,6 +91,7 @@ FloatingIndicatorController / MenuBarController / SettingsController
 - **`KeyEventMonitor`** — 使用 `CGEventTap` 监听全局键盘事件，匹配用户配置的快捷键时触发 `onShortcut`；运行时可通过 `updateShortcut(_:)` 动态更新
 - **`ShortcutRecorder`** — 临时 `NSEvent.addLocalMonitorForEvents` 监听器，捕获用户按下的一次完整组合键
 - **`CandidateBoxDetector`** — 通过 AX API 检测输入法候选框，有候选框时阻止倒计时切换
+- **`InputSourceObserver`** — 监听系统分布式通知同步当前输入源（替代 0.5s 轮询）；通知不带内容，收到后读一次 TIS
 - **`CapsLockGuard`** — 可选功能，拦截 Caps Lock 防误触
 
 ### UI 层（`UI/`）
@@ -108,7 +109,7 @@ FloatingIndicatorController / MenuBarController / SettingsController
 ### 关键约束
 
 - `AppDelegate` 和所有 UI 操作必须在 `@MainActor`，与 `actor` 交互需 `Task { await ... }`
-- `InputSourceHelper` 封装 TIS API（`TISSelectInputSource`），切换输入法后通过 0.5s 轮询（`inputCheckTimer`）同步 `AppState`
+- `InputSourceHelper` 封装 TIS API（`TISSelectInputSource`）；输入源变化由 `InputSourceObserver` 监听系统分布式通知 `AppleSelectedInputSourcesChangedNotification` 驱动，切 App 与睡眠唤醒时补读。**不再用 0.5s 轮询**（2026-10-07 实测：通知延迟 10ms 量级且不丢事件，0.5s 轮询同一段操作漏掉 4/7 次切换、还每秒白费两次唤醒）
 - 最低 macOS 14.0，使用 `PhaseAnimator` 做多层呼吸动画（需 macOS 17 API 时注意版本门控）
 - `KeyEventMonitor` 是 `@unchecked Sendable`，跨线程访问当前快捷键用 `OSAllocatedUnfairLock`
 - `AppDelegate.observeShortcutChanges` 用 `withObservationTracking` 追踪 `appState.shortcut`，在 onChange 中递归重新订阅以持续监听

@@ -13,7 +13,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var keyEventMonitor: KeyEventMonitor?
     private var candidateBoxDetector: CandidateBoxDetector?
     private var typingStateDetector: TypingStateDetector?
-    private var inputCheckTimer: Timer?
+    private var inputSourceObserver: InputSourceObserver?
     private var permissionCheckTimer: Timer?
     private var servicesStarted = false
 
@@ -51,7 +51,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         logInfo("应用即将退出")
 
-        inputCheckTimer?.invalidate()
+        inputSourceObserver?.stop()
         permissionCheckTimer?.invalidate()
         Task {
             await typingStateDetector?.stop()
@@ -71,8 +71,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         candidateBoxDetector = CandidateBoxDetector(
             onCandidateBoxStateChanged: { [weak self] hasBox in
                 Task { @MainActor [weak self] in
+                    guard let self, self.appState.isChinese else { return }
                     if hasBox {
-                        await self?.typingStateDetector?.resetTyping()
+                        await self.typingStateDetector?.resetTyping()
                     }
                 }
             }
@@ -107,11 +108,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             await typingStateDetector?.start()
         }
 
-        inputCheckTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.checkCurrentInputSource()
-            }
+        // 输入源同步：系统通知驱动（原先 0.5 秒轮询——慢、还会漏掉连续切换，且每秒白费两次唤醒）
+        let observer = InputSourceObserver { [weak self] in
+            self?.checkCurrentInputSource()
         }
+        inputSourceObserver = observer
+        observer.start()
     }
 
     private func startPermissionMonitoring() {
@@ -177,6 +179,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSWorkspace.didWakeNotification,
             object: nil
         )
+        // 系统会按 App 记住输入法，切 App 时可能被"恢复"成另一个输入源，
+        // 这种情况不一定伴随变化通知 → 每次有 App 激活就补读一次（只读一次 TIS，很便宜）
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleAppActivated),
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil
+        )
     }
 
     // MARK: - 快捷键变更追踪
@@ -213,6 +223,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handleTypingStateChange(_ state: TypingState) {
+        guard appState.isChinese else { return }
+
         switch state {
         case .typing:
             appState.setTyping()
@@ -232,6 +244,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             appState.setCountdown(0)
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 250_000_000)
+                guard self.appState.isChinese else { return }
                 self.switchToEnglish()
             }
         }
@@ -241,7 +254,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let isEnglish = inputSourceHelper.isCurrentInputSourceEnglish()
 
         if isEnglish && !appState.isEnglish {
-            appState.setEnglish()
+            transitionToEnglish()
         } else if !isEnglish && appState.isEnglish {
             appState.setChinese()
         }
@@ -249,12 +262,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - 操作
 
+    private func transitionToEnglish() {
+        appState.setEnglish()
+        Task {
+            await typingStateDetector?.reset()
+        }
+    }
+
     private func switchToEnglish() {
         floatingIndicator?.flash()
         let success = inputSourceHelper.switchToEnglish()
 
         if success {
-            appState.setEnglish()
+            transitionToEnglish()
         } else {
             logError("切换到英文输入法失败")
         }
@@ -286,5 +306,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func handleDidWake() {
         switchToEnglish()
+        // 唤醒后补读一次输入源（通知只在"变化"时来，睡眠期间的状态可能已经变了）
+        checkCurrentInputSource()
+    }
+
+    /// 有 App 被激活时的兜底补读——通知只在"变化"时来，按 App 恢复输入法不一定触发
+    @objc private func handleAppActivated() {
+        checkCurrentInputSource()
     }
 }
