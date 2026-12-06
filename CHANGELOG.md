@@ -5,6 +5,26 @@ All notable changes to TypeBack will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-06
+
+### Changed
+- Replace the `0.5s` input-source polling timer with `InputSourceObserver`
+  driven by macOS distributed notifications
+  (`AppleSelectedInputSourcesChangedNotification` and
+  `AppleTextInputSourcesChangedNotification`), eliminating unnecessary background
+  wakeups and preventing missed state transitions during rapid input-source
+  switching.
+- Re-sync the current input source on app activation
+  (`NSWorkspace.didActivateApplicationNotification`) and system wake so
+  per-app input source restoration stays accurate.
+- Flatten the project layout to the repository root, move the canonical Homebrew
+  cask template into `Casks/typeback.rb`, and streamline releases via
+  `release.sh`.
+
+### Fixed
+- Reset pending typing/countdown state in `TypingStateDetector` when switching
+  back to English externally, preventing delayed spurious auto-switch triggers.
+
 ## [2.0.3] - 2026-06-09
 
 ### Fixed
